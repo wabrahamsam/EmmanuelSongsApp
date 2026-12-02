@@ -244,6 +244,7 @@ select{padding:10px 13px;}select option{background:var(--bg2);color:var(--text);
 .present-arrow-left{left:10px;}
 .present-arrow-right{right:10px;}
 /* Manual "Present" on a portrait-locked screen: turn the overlay 90 degrees */
+.present-overlay.pending>*{visibility:hidden;}
 .present-overlay.rotated{inset:auto;top:0;left:100vw;width:100vh;height:100vw;width:100dvh;height:100dvw;transform-origin:top left;transform:rotate(90deg);}
 .present-overlay.rotated .present-slide{max-height:85vw;}
 .present-open-btn{background:none;border:none;color:var(--gold);cursor:pointer;padding:6px 8px;line-height:0;border-radius:6px;min-width:44px;min-height:40px;display:inline-flex;align-items:center;justify-content:center;}
@@ -452,7 +453,7 @@ footer{text-align:center;margin-top:40px;padding-top:14px;border-top:1px solid v
     </div>
     <div class="accordion-body" id="acc-about">
       <div style="font-family:'Cinzel',serif;font-size:calc(15px*var(--ui));color:var(--gold);margin-bottom:2px;">Songs of Emmanuel</div>
-      <div style="font-size:calc(12px*var(--ui));color:var(--text3);margin-bottom:12px;">Version 1.49</div>
+      <div style="font-size:calc(12px*var(--ui));color:var(--text3);margin-bottom:12px;">Version 1.50</div>
       <div class="about-body">
         <strong>Emmanuel Bible Institute</strong><br>
         Tenkasi, Tamil Nadu, India<br>
@@ -1879,6 +1880,7 @@ function maybeEnterPresentMode() {
   if (!isTouchDevice()) return;
   const isLandscape = window.matchMedia('(orientation: landscape)').matches;
   const ov = document.getElementById('present-overlay');
+  if (ov && ov.classList.contains('pending')) return; // Present button is still settling orientation
   if (isLandscape && ov) ov.classList.remove('rotated');
   if (isLandscape && !presentState.active) {
     enterPresentMode();
@@ -1888,15 +1890,16 @@ function maybeEnterPresentMode() {
   }
 }
 
-function enterPresentMode(manual) {
+function enterPresentMode(manual, pending) {
   const s = viewerState.src === 'songs' ? SONGS[viewerState.idx] : myLib[viewerState.idx];
   if (!s) return;
   const sections = splitIntoSections(s.lyrics);
   if (!sections.length) return;
-  presentState = { active: true, sections, idx: 0, songTitle: s.title };
+  presentState = { active: true, sections, idx: 0, songTitle: s.title, manual: !!manual };
   renderPresentSlide();
   const overlay = document.getElementById('present-overlay');
   overlay.classList.add('vis');
+  if (pending) overlay.classList.add('pending');
   // Attempt fullscreen automatically as a bonus — this often works on first entry,
   // since there's usually a fresh user gesture (the tap that opened the song) nearby.
   // We don't rely on this succeeding: the always-visible manual button below is the
@@ -1912,16 +1915,39 @@ function enterPresentMode(manual) {
 // 90 degrees on screen instead, so turning the phone sideways reads correctly.
 function startPresentManual() {
   if (presentState.active) return;
-  const landscape = () => window.matchMedia('(orientation: landscape)').matches;
-  enterPresentMode(true);
-  if (!presentState.active || landscape()) return;
+  const mq = window.matchMedia('(orientation: landscape)');
   const ov = document.getElementById('present-overlay');
-  const rotate = () => { if (presentState.active && !landscape()) ov.classList.add('rotated'); };
+  // Already landscape: show at once and go fullscreen.
+  if (mq.matches) {
+    enterPresentMode(true);
+    if (presentState.active) requestFullscreenOn(ov);
+    return;
+  }
+  // Portrait: start with a blank screen and reveal the lyrics only once the phone is
+  // in landscape (or has refused), so portrait lyrics never flash on screen.
+  enterPresentMode(true, true);
+  if (!presentState.active) return;
+  let done = false, timer = null;
+  const reveal = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    mq.removeEventListener('change', onChange);
+    if (!presentState.active) return;
+    if (!mq.matches) ov.classList.add('rotated');
+    ov.classList.remove('pending');
+    updateFullscreenBtnState();
+  };
+  const onChange = () => { if (mq.matches) setTimeout(reveal, 30); };
+  mq.addEventListener('change', onChange);
+  timer = setTimeout(reveal, 1200); // safety: never leave the person waiting
   try {
     const fs = ov.requestFullscreen ? ov.requestFullscreen() : null;
-    if (!fs || !screen.orientation || !screen.orientation.lock) { rotate(); return; }
-    fs.then(() => screen.orientation.lock('landscape')).catch(rotate).finally(updateFullscreenBtnState);
-  } catch (e) { rotate(); }
+    if (!fs || !screen.orientation || !screen.orientation.lock) { reveal(); return; }
+    fs.then(() => screen.orientation.lock('landscape'))
+      .then(() => { if (mq.matches) reveal(); })
+      .catch(reveal);
+  } catch (e) { reveal(); }
 }
 
 // Attempts to enter fullscreen on the given element, silently ignoring failures —
@@ -1949,6 +1975,10 @@ function toggleManualFullscreen() {
 function updateFullscreenBtnState() {
   const btn = document.getElementById('present-fullscreen-btn');
   if (!btn) return;
+  // Only useful when fullscreen is possible (not iPhone) and the person did not open
+  // presentation with the Present icon (which already handles fullscreen/rotation).
+  const canFs = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  btn.style.display = (canFs && !presentState.manual) ? '' : 'none';
   const inFullscreen = !!(document.fullscreenElement || document.webkitFullscreenElement);
   btn.textContent = inFullscreen ? '⛶' : '⛶';
   btn.setAttribute('aria-label', inFullscreen ? 'Exit fullscreen' : 'Enter fullscreen');
@@ -1956,7 +1986,7 @@ function updateFullscreenBtnState() {
 
 function exitPresentMode() {
   presentState.active = false;
-  document.getElementById('present-overlay').classList.remove('vis', 'rotated');
+  document.getElementById('present-overlay').classList.remove('vis', 'rotated', 'pending');
   try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch(e) {}
   const jumpMenu = document.getElementById('present-jump-menu');
   if (jumpMenu) jumpMenu.classList.remove('vis');
