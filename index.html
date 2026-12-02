@@ -55,7 +55,7 @@ body.text-lg{--lyric-size:26px;}
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
 body{font-family:'Crimson Pro',Georgia,serif;background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden;transition:background .2s,color .2s;}
 .container{max-width:860px;margin:0 auto;padding:0 16px 100px;}
-header{text-align:center;padding:36px 0 20px;border-bottom:1px solid var(--border);margin-bottom:22px;}
+header{text-align:center;padding:22px 0 16px;border-bottom:1px solid var(--border);margin-bottom:22px;}
 .hdr-sym{font-size:calc(16px*var(--ui));color:var(--gold);letter-spacing:8px;margin-bottom:8px;opacity:.6;}
 h1{font-family:'Cinzel',serif;font-size:clamp(20px,5vw,36px);font-weight:700;color:var(--gold);letter-spacing:.1em;}
 .tagline{font-size:calc(13px*var(--ui));color:var(--text3);margin-top:4px;font-style:italic;}
@@ -243,6 +243,11 @@ select{padding:10px 13px;}select option{background:var(--bg2);color:var(--text);
 .present-arrow:active,.present-arrow:focus{opacity:.9;}
 .present-arrow-left{left:10px;}
 .present-arrow-right{right:10px;}
+/* Manual "Present" on a portrait-locked screen: turn the overlay 90 degrees */
+.present-overlay.rotated{inset:auto;top:0;left:100vw;width:100vh;height:100vw;width:100dvh;height:100dvw;transform-origin:top left;transform:rotate(90deg);}
+.present-overlay.rotated .present-slide{max-height:85vw;}
+.present-open-btn{background:none;border:none;color:var(--gold);cursor:pointer;padding:6px 8px;line-height:0;border-radius:6px;min-width:44px;min-height:40px;display:inline-flex;align-items:center;justify-content:center;}
+.present-open-btn:active{background:var(--surface2);}
 @media(max-width:600px){
   .present-overlay{padding:16px 44px;}
   .present-body{font-size:calc(20px*var(--ui));}
@@ -281,9 +286,7 @@ footer{text-align:center;margin-top:40px;padding-top:14px;border-top:1px solid v
 </div>
 
 <header>
-  <div class="hdr-sym">✦ ✦ ✦</div>
   <h1>Songs of Emmanuel</h1>
-  <p class="tagline">Christian Worship Lyrics</p>
 </header>
 
 <div class="tabs">
@@ -445,7 +448,7 @@ footer{text-align:center;margin-top:40px;padding-top:14px;border-top:1px solid v
     </div>
     <div class="accordion-body" id="acc-about">
       <div style="font-family:'Cinzel',serif;font-size:calc(15px*var(--ui));color:var(--gold);margin-bottom:2px;">Songs of Emmanuel</div>
-      <div style="font-size:calc(12px*var(--ui));color:var(--text3);margin-bottom:12px;">Version 1.44</div>
+      <div style="font-size:calc(12px*var(--ui));color:var(--text3);margin-bottom:12px;">Version 1.46</div>
       <div class="about-body">
         <strong>Emmanuel Bible Institute</strong><br>
         Tenkasi, Tamil Nadu, India<br>
@@ -509,10 +512,6 @@ footer{text-align:center;margin-top:40px;padding-top:14px;border-top:1px solid v
 </div>
 
 <button id="scroll-top-btn" class="scroll-top-btn" onclick="scrollToTop()" aria-label="Scroll to top">↑</button>
-<footer>
-  <p>✦ ✦ ✦</p>
-  <p style="margin-top:4px;">"Sing to the LORD a new song" — Psalm 96:1</p>
-</footer>
 </div>
 
 <script>
@@ -1407,6 +1406,7 @@ function buildViewer(s, src, idx, panel) {
     <div class="viewer-hdr">
       <div class="viewer-title">${safeTitle}</div>
       <div class="viewer-acts">
+        <button class="present-open-btn" onclick="startPresentManual()" aria-label="Present in landscape" title="Present in landscape"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor"/></svg></button>
         <button class="star-btn ${starred ? 'on' : ''}" style="font-size:calc(22px*var(--ui));" onclick="toggleFavV('${safeTitle}',this)">★</button>
         <div class="dot-menu-wrap">
           <button class="dot-btn" onclick="toggleDotMenu('vm-${panel}-${src}-${idx}',event)">⋮</button>
@@ -1874,14 +1874,17 @@ function maybeEnterPresentMode() {
   if (!viewerState.panel) return;
   if (!isTouchDevice()) return;
   const isLandscape = window.matchMedia('(orientation: landscape)').matches;
+  const ov = document.getElementById('present-overlay');
+  if (isLandscape && ov) ov.classList.remove('rotated');
   if (isLandscape && !presentState.active) {
     enterPresentMode();
   } else if (!isLandscape && presentState.active) {
+    if (ov && ov.classList.contains('rotated')) return; // manual rotated view: stay until closed
     exitPresentMode();
   }
 }
 
-function enterPresentMode() {
+function enterPresentMode(manual) {
   const s = viewerState.src === 'songs' ? SONGS[viewerState.idx] : myLib[viewerState.idx];
   if (!s) return;
   const sections = splitIntoSections(s.lyrics);
@@ -1895,8 +1898,26 @@ function enterPresentMode() {
   // We don't rely on this succeeding: the always-visible manual button below is the
   // reliable path, since automatic fullscreen on rotation-triggered re-entry is not
   // consistently honored by browsers as satisfying the gesture requirement.
-  requestFullscreenOn(overlay);
+  if (!manual) requestFullscreenOn(overlay);
   updateFullscreenBtnState();
+}
+
+// "Present" button: works even when the phone's rotation is locked.
+// 1) If already landscape, just present. 2) Otherwise go fullscreen and ask the phone
+// for landscape (Android). 3) If the phone refuses (iPhone, etc.), rotate the lyrics
+// 90 degrees on screen instead, so turning the phone sideways reads correctly.
+function startPresentManual() {
+  if (presentState.active) return;
+  const landscape = () => window.matchMedia('(orientation: landscape)').matches;
+  enterPresentMode(true);
+  if (!presentState.active || landscape()) return;
+  const ov = document.getElementById('present-overlay');
+  const rotate = () => { if (presentState.active && !landscape()) ov.classList.add('rotated'); };
+  try {
+    const fs = ov.requestFullscreen ? ov.requestFullscreen() : null;
+    if (!fs || !screen.orientation || !screen.orientation.lock) { rotate(); return; }
+    fs.then(() => screen.orientation.lock('landscape')).catch(rotate).finally(updateFullscreenBtnState);
+  } catch (e) { rotate(); }
 }
 
 // Attempts to enter fullscreen on the given element, silently ignoring failures —
@@ -1931,7 +1952,8 @@ function updateFullscreenBtnState() {
 
 function exitPresentMode() {
   presentState.active = false;
-  document.getElementById('present-overlay').classList.remove('vis');
+  document.getElementById('present-overlay').classList.remove('vis', 'rotated');
+  try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch(e) {}
   const jumpMenu = document.getElementById('present-jump-menu');
   if (jumpMenu) jumpMenu.classList.remove('vis');
   // Exit fullscreen if we're in it
@@ -2009,8 +2031,11 @@ function presentTouchStart(e) {
 }
 function presentTouchEnd(e) {
   if (touchStartX === null || !e.changedTouches || !e.changedTouches.length) return;
-  const dx = e.changedTouches[0].clientX - touchStartX;
-  const dy = e.changedTouches[0].clientY - touchStartY;
+  let dx = e.changedTouches[0].clientX - touchStartX;
+  let dy = e.changedTouches[0].clientY - touchStartY;
+  if (document.getElementById('present-overlay').classList.contains('rotated')) {
+    const t = dx; dx = dy; dy = -t; // screen axes are turned 90 degrees
+  }
   // Only treat as a horizontal swipe if it's clearly more horizontal than vertical,
   // so vertical scrolling within an overflowing section isn't hijacked.
   if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
